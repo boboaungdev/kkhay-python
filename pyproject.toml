@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kkhay"
-version = "1.0.4"
+version = "1.0.5"
 description = "Official Python SDK for K Khay — The Non-Custodial Crypto Payment Gateway"
 readme = "README.md"
 license = "MIT"

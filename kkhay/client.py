@@ -25,14 +25,14 @@ class KkhayClient:
     >>> client = KkhayClient(api_key="kkhay_live_...")
     >>> res = client.create_invoice(
     ...     amount=49.99,
-    ...     pay_network="bsc",
-    ...     pay_token="USDT",
+    ...     pay_network="base",
+    ...     pay_token="USDC",
     ...     title="Pro Subscription",
     ... )
     >>> print("Pay URL:", res["invoice"].hosted_url)
     """
 
-    VERSION: str = "1.0.4"
+    VERSION: str = "1.0.5"
 
     def __init__(
         self,
@@ -87,6 +87,17 @@ class KkhayClient:
             error_message = f"Request failed with HTTP {e.code}"
             error_code = None
             error_details = None
+            retry_after: Optional[int] = None
+
+            if e.headers:
+                header_val = e.headers.get("Retry-After")
+                if header_val is not None:
+                    try:
+                        parsed_header = int(str(header_val).strip())
+                        if parsed_header > 0:
+                            retry_after = parsed_header
+                    except (ValueError, TypeError):
+                        pass
 
             if raw_err:
                 try:
@@ -94,6 +105,13 @@ class KkhayClient:
                     error_message = err_json.get("message") or err_json.get("error") or error_message
                     error_code = err_json.get("code")
                     error_details = err_json.get("details")
+                    if retry_after is None and err_json.get("retryAfter") is not None:
+                        try:
+                            parsed_body = int(err_json.get("retryAfter"))
+                            if parsed_body > 0:
+                                retry_after = parsed_body
+                        except (ValueError, TypeError):
+                            pass
                 except json.JSONDecodeError:
                     error_message = raw_err
 
@@ -102,6 +120,7 @@ class KkhayClient:
                 message=error_message,
                 code=error_code,
                 details=error_details,
+                retry_after=retry_after,
             ) from e
         except urllib.error.URLError as e:
             if "timed out" in str(e).lower():
@@ -147,7 +166,7 @@ class KkhayClient:
             raise ValueError("create_invoice: 'amount' (or 'price_amount') must be a positive number.")
 
         if not pay_network or not str(pay_network).strip():
-            raise ValueError("create_invoice: 'pay_network' is required (e.g. 'bsc', 'polygon', 'solana', 'bitcoin').")
+            raise ValueError("create_invoice: 'pay_network' is required (e.g. 'base', 'bsc', 'polygon', 'solana', 'bitcoin').")
 
         if not pay_token or not str(pay_token).strip():
             raise ValueError("create_invoice: 'pay_token' is required (e.g. 'USDT', 'USDC', 'BTC', 'ETH', 'SOL').")

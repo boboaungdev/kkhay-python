@@ -35,7 +35,7 @@ def verify_webhook_signature(
     try:
         secret_bytes = ipn_secret.strip().encode("utf-8")
         computed_hex = hmac.new(secret_bytes, raw_bytes, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(computed_hex, signature.strip())
+        return hmac.compare_digest(computed_hex, signature.strip().lower())
     except Exception:
         return False
 

@@ -1,9 +1,14 @@
 import hashlib
 import hmac
+import io
 import json
 import unittest
+import urllib.error
+from email.message import Message
 from typing import Any, Dict, Optional
+from unittest.mock import patch
 
+import kkhay
 from kkhay import (
     CreateInvoiceRequest,
     GetInvoiceResponse,
@@ -49,7 +54,8 @@ class TestKkhaySDK(unittest.TestCase):
         client = KkhayClient(api_key="kkhay_live_test_12345")
         self.assertEqual(client.base_url, "https://api.kkhay.com")
         self.assertEqual(client.timeout, 30.0)
-        self.assertEqual(client.VERSION, "1.0.4")
+        self.assertEqual(client.VERSION, "1.0.5")
+        self.assertEqual(kkhay.__version__, "1.0.5")
 
         custom = KkhayClient(
             api_key="kkhay_custom",
@@ -142,9 +148,9 @@ class TestKkhaySDK(unittest.TestCase):
                 "gatewayId": "gw_prod_001",
                 "amount": 100.0,
                 "currency": "USD",
-                "payNetwork": "solana",
+                "payNetwork": "base",
                 "payToken": "USDC",
-                "depositAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                "depositAddress": "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
                 "status": "WAITING",
                 "hostedUrl": "https://kkhay.com/gateway/invoice/0192e2b3-5776-791b-8524-77a834164b12",
             },
@@ -152,7 +158,7 @@ class TestKkhaySDK(unittest.TestCase):
 
         res = client.create_invoice(
             amount=100.0,
-            pay_network="solana",
+            pay_network="base",
             pay_token="usdc",
             title="VIP Membership",
         )
@@ -160,7 +166,7 @@ class TestKkhaySDK(unittest.TestCase):
         self.assertEqual(client.last_path, "/v1/gateway/invoices")
         self.assertEqual(client.last_method, "POST")
         self.assertEqual(client.last_data["amount"], 100.0)
-        self.assertEqual(client.last_data["payNetwork"], "solana")
+        self.assertEqual(client.last_data["payNetwork"], "base")
         self.assertEqual(client.last_data["payToken"], "USDC")
 
         inv = res["invoice"]
@@ -225,8 +231,17 @@ class TestKkhaySDK(unittest.TestCase):
             "limit": 10,
         }
 
-        resp = client.list_invoices(page=1, limit=10, status=InvoiceStatusEnum.PAID)
-        self.assertIn("/v1/gateway/invoices?page=1&limit=10&status=PAID", client.last_path)
+        resp = client.list_invoices(
+            page=1,
+            limit=10,
+            status=InvoiceStatusEnum.PAID,
+            type=InvoiceTypeEnum.PAYMENT,
+            search="ORD-1",
+        )
+        self.assertIn(
+            "/v1/gateway/invoices?page=1&limit=10&status=PAID&type=PAYMENT&search=ORD-1",
+            client.last_path,
+        )
         self.assertEqual(client.last_method, "GET")
         self.assertEqual(resp.total_count, 1)
         self.assertEqual(len(resp.items), 1)
@@ -264,6 +279,8 @@ class TestKkhaySDK(unittest.TestCase):
         self.assertTrue(verify_webhook_signature(payload, signature, secret))
         # Valid with padded whitespace signature
         self.assertTrue(verify_webhook_signature(payload, f"  {signature}  \n", secret))
+        # Valid with uppercase hex signature
+        self.assertTrue(verify_webhook_signature(payload, signature.upper(), secret))
         # Valid bytes payload
         self.assertTrue(verify_webhook_signature(payload.encode("utf-8"), signature, secret))
         # Valid dict payload (computed against canonical compact JSON)
@@ -284,8 +301,12 @@ class TestKkhaySDK(unittest.TestCase):
         self.assertFalse(verify_webhook_signature(payload, None, secret))
         # Empty signature
         self.assertFalse(verify_webhook_signature(payload, "", secret))
+        # Whitespace-only signature
+        self.assertFalse(verify_webhook_signature(payload, "   ", secret))
         # Empty secret
         self.assertFalse(verify_webhook_signature(payload, signature, ""))
+        # Whitespace-only secret
+        self.assertFalse(verify_webhook_signature(payload, signature, "   "))
 
     def test_parse_webhook_event(self):
         secret = "whsec_test_secret"
@@ -338,11 +359,44 @@ class TestKkhaySDK(unittest.TestCase):
             message="Invoice not found",
             code="INVOICE_NOT_FOUND",
             details={"invoice_id": "inv_000"},
+            retry_after=60,
         )
         self.assertEqual(err.status, 404)
         self.assertEqual(err.code, "INVOICE_NOT_FOUND")
         self.assertEqual(err.details, {"invoice_id": "inv_000"})
+        self.assertEqual(err.retry_after, 60)
         self.assertIn("Invoice not found", str(err))
+
+    def test_rate_limit_retry_after_parsing(self):
+        client = KkhayClient(api_key="kkhay_live_test")
+
+        headers = Message()
+        headers["Retry-After"] = "45"
+        http_err_header = urllib.error.HTTPError(
+            url="https://api.kkhay.com/v1/gateway/invoices",
+            code=429,
+            msg="Too Many Requests",
+            hdrs=headers,
+            fp=io.BytesIO(json.dumps({"error": "Rate limited", "retryAfter": 30}).encode("utf-8")),
+        )
+        with patch("urllib.request.urlopen", side_effect=http_err_header):
+            with self.assertRaises(KkhayApiError) as ctx:
+                client.get_invoice("inv_123")
+        self.assertEqual(ctx.exception.status, 429)
+        self.assertEqual(ctx.exception.retry_after, 45)
+
+        http_err_body = urllib.error.HTTPError(
+            url="https://api.kkhay.com/v1/gateway/invoices",
+            code=429,
+            msg="Too Many Requests",
+            hdrs=Message(),
+            fp=io.BytesIO(json.dumps({"error": "Rate limited", "retryAfter": 30}).encode("utf-8")),
+        )
+        with patch("urllib.request.urlopen", side_effect=http_err_body):
+            with self.assertRaises(KkhayApiError) as ctx:
+                client.get_invoice("inv_123")
+        self.assertEqual(ctx.exception.status, 429)
+        self.assertEqual(ctx.exception.retry_after, 30)
 
 
 if __name__ == "__main__":

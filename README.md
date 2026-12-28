@@ -75,8 +75,8 @@ client = KkhayClient(api_key="kkhay_live_your_api_key_here")
 response = client.create_invoice(
     amount=49.99,
     currency="USD",
-    pay_network="bsc",       # or "polygon", "solana", "bitcoin", "tron", etc.
-    pay_token="USDT",        # or "USDC", "BTC", "ETH", "SOL", "TON", etc.
+    pay_network="base",      # EVM chains support native + tokens (e.g. "base", "bsc", "polygon", "arbitrum")
+    pay_token="USDC",        # Non-EVM chains accept native coins only ("SOL", "TON", "TRX", "BTC", "XRP", etc.)
     order_id="ORD-9012",
     title="Pro Tier Membership",
     customer_email="buyer@example.com",
@@ -131,6 +131,20 @@ for inv in res.items:
 ```python
 health = client.check_health()
 print("Gateway API Status:", health.get("status"))
+```
+
+### 6. Rate-Limit Handling (`HTTP 429`)
+
+When a request is rate limited, `KkhayApiError` exposes `retry_after` (parsed from the `Retry-After` header or JSON `retryAfter` field in seconds):
+
+```python
+from kkhay import KkhayApiError
+
+try:
+    res = client.list_invoices(page=1, limit=20)
+except KkhayApiError as err:
+    if err.status == 429 and err.retry_after:
+        print(f"Rate limited. Retry after {err.retry_after}s")
 ```
 
 ---
@@ -248,22 +262,25 @@ Matches PostgreSQL schema enum values:
 
 ## 🌐 Supported Blockchains (190+ Networks)
 
-| Network | Code | Type | Popular Tokens |
+> **Non-EVM Native-Only Rule:** EVM chains (`185+` networks including `base`, `bsc`, `polygon`, `arbitrum`, `eth`, `optimism`, `avalanche`) support **both native coins and ERC-20/BEP-20 tokens** (e.g. `USDC`, `USDT`, `ETH`, `BNB`, `POL`, `DAI`). Non-EVM chains (`solana`, `ton`, `tron`, `bitcoin`, `xrpl`, `dogecoin`, `litecoin`, `bch`) accept **native coins only**.
+
+| Network | Code | Type | Supported Assets |
 | :--- | :--- | :--- | :--- |
+| **Base** | `base` | EVM (L2) | USDC, USDT, ETH, DAI |
 | **BNB Smart Chain** | `bsc` | EVM | USDT, USDC, BNB, DAI |
 | **Polygon** | `polygon` | EVM | USDT, USDC, POL, WETH |
 | **Arbitrum One** | `arbitrum` | EVM (L2) | USDT, USDC, ARB, ETH |
-| **Base** | `base` | EVM (L2) | USDC, ETH, DAI |
 | **Ethereum** | `eth` | EVM (L1) | USDT, USDC, ETH, DAI |
-| **Solana** | `solana` / `sol` | High-Throughput | SOL, USDT, USDC |
-| **TON Network** | `ton` | High-Throughput | TON, USDT |
-| **Tron** | `tron` / `trx` | TRC-20 | TRX, USDT, USDC |
-| **Bitcoin** | `bitcoin` / `btc`| UTXO | BTC |
-| **XRP Ledger** | `xrpl` / `xrp` | Ledger | XRP |
-| **Dogecoin** | `dogecoin` / `doge`| UTXO | DOGE |
-| **Litecoin** | `litecoin` / `ltc` | UTXO | LTC |
+| **Solana** | `solana` / `sol` | High-Throughput | SOL (native only) |
+| **TON Network** | `ton` | High-Throughput | TON (native only) |
+| **Tron** | `tron` / `trx` | TVM | TRX (native only) |
+| **Bitcoin** | `bitcoin` / `btc` | UTXO | BTC (native only) |
+| **XRP Ledger** | `xrpl` / `xrp` | Ledger | XRP (native only) |
+| **Dogecoin** | `dogecoin` / `doge` | UTXO | DOGE (native only) |
+| **Litecoin** | `litecoin` / `ltc` | UTXO | LTC (native only) |
+| **Bitcoin Cash** | `bch` | UTXO | BCH (native only) |
 
-*And 180+ additional networks dynamically routed through K Khay.*
+*And 180+ additional EVM networks dynamically routed through K Khay.*
 
 ---
 
